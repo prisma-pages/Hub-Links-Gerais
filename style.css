@@ -242,14 +242,6 @@ button {
   padding: 10px;
 }
 
-.sidebar-bottom {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border-top: 1px solid var(--border-warm);
-  padding-top: 14px;
-}
-
 .mobile-header,
 .bottom-nav {
   display: none;
@@ -260,13 +252,13 @@ button {
    ========================================================================== */
 .main-content {
   flex: 1;
+  min-width: 0;
   margin-left: var(--sidebar-width);
   padding: 28px 32px 24px;
   display: flex;
   flex-direction: column;
   min-height: 100vh;
   transition: margin-left 0.22s ease;
-  max-width: 100%;
 }
 
 .app-shell.sidebar-collapsed .main-content {
@@ -717,6 +709,7 @@ button {
   line-height: 1.35;
   word-break: break-word;
   display: -webkit-box;
+  line-clamp: 2;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
@@ -786,8 +779,20 @@ button {
 }
 
 /* ==========================================================================
-   RESPONSIVIDADE (< 1024px e < 767px)
+   RESPONSIVIDADE (< 1280px, < 1024px e < 767px)
    ========================================================================== */
+@media (max-width: 1280px) {
+  .weather-summary {
+    align-items: flex-start;
+    text-align: left;
+  }
+
+  .weather-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
 @media (max-width: 1024px) {
   .home-kpi-grid {
     grid-template-columns: 1fr;
