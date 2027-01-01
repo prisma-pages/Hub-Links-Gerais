@@ -1,27 +1,33 @@
 /**
- * Hub Minimalista DJI Dark & Bento UI
- * Lógica de Relógio, Clima (Open-Meteo), Seed Diário de Frases e Links via Google Apps Script
+ * Hub Central — Links Gerais (Design System Verde Floresta & Areia v1.0)
+ * Lógica de Relógio, Clima (Open-Meteo), Seed Diário de Frases,
+ * Sidebar recolhível e Sincronização via Google Apps Script
  */
 
 // 1. Constante da URL da API do Google Apps Script (limpa, sem espaços)
 const API_URL =
   'https://script.google.com/macros/s/AKfycbxiyBqb1S-8oZJUEjf9DAStsftWgCB-TpqNL8NGYYKPMZWYwyyG9VgdOX2U2mMAoFZPLg/exec'.trim();
 
-// Coordenadas padrão: Cariacica / Vitória - ES
+// Coordenadas fixas do Clima Local
 const DEFAULT_COORDS = {
-  latitude: -20.26,
-  longitude: -40.42,
-  label: 'CARIACICA / VITÓRIA - ES'
+  latitude: -20.26727,
+  longitude: -40.24704,
+  label: 'Clima Local'
 };
 
-// Chave de sincronização limpa (v3) e remoção de caches antigos
+// Chaves de armazenamento local
 const STORAGE_KEY = 'hub_links_sync_v3';
+const WEATHER_STORAGE_KEY = 'hub_links_weather_v1';
+const SIDEBAR_STORAGE_KEY = 'hub_links_sidebar_collapsed_v1';
+
+let weatherIntervalId = null;
 
 try {
   localStorage.removeItem('hub_links_gerais_swr_cache');
   localStorage.removeItem('hub_links_gerais_swr_cache_v2');
   localStorage.removeItem('hub_central_dados_cache_v1');
-} catch {}
+  localStorage.removeItem('hub_links_theme_v1');
+} catch { }
 
 let dados = { links: [], frases: [] };
 
@@ -33,19 +39,12 @@ try {
       dados = parsed;
     }
   }
-} catch {}
+} catch { }
 
 let abaAtiva = 'inicio';
 let sementeDataAtual = '';
 
-// Paleta cíclica de gradientes (Laranja/Coral, Roxo/Magenta, Azul Ciano)
-const ACCENT_THEMES = [
-  { iconClass: 'gradient-orange', lineClass: 'line-orange' },
-  { iconClass: 'gradient-purple', lineClass: 'line-purple' },
-  { iconClass: 'gradient-cyan', lineClass: 'line-cyan' }
-];
-
-// 3. Função de normalização de texto (remove acentos, espaços extras e converte para minúsculas)
+// Normalização de texto (remove acentos, espaços extras e converte para minúsculas)
 const normalizar = (str) =>
   str
     ? str
@@ -57,7 +56,48 @@ const normalizar = (str) =>
     : '';
 
 /* ==========================================================================
-   RELÓGIO DIGITAL E DATA POR EXTENSO (TEMPO REAL)
+   SIDEBAR RECOLHÍVEL
+   ========================================================================== */
+function initSidebar() {
+  const appShell = document.getElementById('app-shell');
+  const btnSidebar = document.getElementById('btn-toggle-sidebar');
+
+  try {
+    if (localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'true' && appShell) {
+      appShell.classList.add('sidebar-collapsed');
+    }
+  } catch { }
+
+  if (btnSidebar && appShell) {
+    btnSidebar.addEventListener('click', () => {
+      const recolhido = appShell.classList.toggle('sidebar-collapsed');
+      try {
+        localStorage.setItem(SIDEBAR_STORAGE_KEY, String(recolhido));
+      } catch { }
+    });
+  }
+}
+
+/* ==========================================================================
+   TOASTS (FEEDBACK RÁPIDO)
+   ========================================================================== */
+function mostrarToast(mensagem, tipo = 'success') {
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+
+  const toast = document.createElement('div');
+  toast.className = `toast toast-${tipo}`;
+  toast.textContent = mensagem;
+
+  container.appendChild(toast);
+
+  setTimeout(() => {
+    toast.remove();
+  }, 2400);
+}
+
+/* ==========================================================================
+   RELÓGIO DIGITAL, SAUDAÇÃO E DATA POR EXTENSO (TEMPO REAL)
    ========================================================================== */
 function getLocalYYYYMMDD(dateObj = new Date()) {
   const year = dateObj.getFullYear();
@@ -101,11 +141,8 @@ function formatFullPortugueseDate(dateObj) {
 
 function obterSaudacaoHorario(dateObj = new Date()) {
   const hora = dateObj.getHours();
-  if (hora >= 5 && hora < 12) {
-    return 'Bom dia';
-  } else if (hora >= 12 && hora < 18) {
-    return 'Boa tarde';
-  }
+  if (hora >= 5 && hora < 12) return 'Bom dia';
+  if (hora >= 12 && hora < 18) return 'Boa tarde';
   return 'Boa noite';
 }
 
@@ -122,11 +159,9 @@ function updateClock() {
   if (clockEl) clockEl.textContent = `${hours}:${minutes}:${seconds}`;
   if (dateEl) dateEl.textContent = formatFullPortugueseDate(now);
   if (greetingEl) {
-    const saudacao = obterSaudacaoHorario(now);
-    greetingEl.innerHTML = `${saudacao}, <span class="welcome-highlight">seja bem-vindo!</span>`;
+    greetingEl.textContent = `${obterSaudacaoHorario(now)}, seja bem-vindo!`;
   }
 
-  // Verifica se o dia virou (00:00h) para atualizar automaticamente a Frase do Dia
   const todaySeed = getLocalYYYYMMDD(now);
   if (sementeDataAtual && sementeDataAtual !== todaySeed) {
     sementeDataAtual = todaySeed;
@@ -139,7 +174,7 @@ function updateClock() {
    ========================================================================== */
 function getWeatherInfoFromWMO(code) {
   const sunSvg = `
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="12" cy="12" r="4"></circle>
       <path d="M12 2v2"></path><path d="M12 20v2"></path>
       <path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path>
@@ -148,7 +183,7 @@ function getWeatherInfoFromWMO(code) {
     </svg>`;
 
   const cloudSunSvg = `
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M12 2v2"></path><path d="m4.93 4.93 1.41 1.41"></path>
       <path d="M20 12h2"></path><path d="m19.07 4.93-1.41 1.41"></path>
       <path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"></path>
@@ -156,18 +191,18 @@ function getWeatherInfoFromWMO(code) {
     </svg>`;
 
   const cloudSvg = `
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"></path>
     </svg>`;
 
   const rainSvg = `
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"></path>
       <path d="M16 14v6"></path><path d="M8 14v6"></path><path d="M12 16v6"></path>
     </svg>`;
 
   const stormSvg = `
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M6 16.326A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.973"></path>
       <path d="m13 12-3 5h4l-3 5"></path>
     </svg>`;
@@ -185,56 +220,135 @@ function getWeatherInfoFromWMO(code) {
   return { text: 'Condição estável', svg: cloudSunSvg };
 }
 
-async function fetchWeatherByCoords(lat, lon, label = 'CLIMA ATUAL') {
+function formatarHoraCurta(timestamp) {
+  const dt = timestamp ? new Date(timestamp) : new Date();
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mm = String(dt.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function lerCacheClima() {
+  try {
+    const raw = localStorage.getItem(WEATHER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.temp === 'number') return parsed;
+  } catch {}
+  return null;
+}
+
+function salvarCacheClima(weatherData) {
+  try {
+    localStorage.setItem(WEATHER_STORAGE_KEY, JSON.stringify(weatherData));
+  } catch {}
+}
+
+function renderWeatherCard(weatherData, isFromCache = false) {
+  if (!weatherData) return;
+
   const tempEl = document.getElementById('weather-temp');
   const descEl = document.getElementById('weather-condition');
+  const feelsEl = document.getElementById('weather-feels');
+  const minMaxEl = document.getElementById('weather-minmax');
+  const humidityEl = document.getElementById('weather-humidity');
+  const rainEl = document.getElementById('weather-rain');
+  const windEl = document.getElementById('weather-wind');
   const iconBoxEl = document.getElementById('weather-icon-box');
   const locEl = document.getElementById('weather-location');
+  const updatedEl = document.getElementById('weather-updated');
+
+  const info = getWeatherInfoFromWMO(weatherData.weatherCode);
+
+  if (tempEl) tempEl.textContent = `${Math.round(weatherData.temp)}°C`;
+  if (descEl) descEl.textContent = info.text;
+  if (feelsEl) feelsEl.textContent = `Sensação: ${Math.round(weatherData.feelsLike)}°C`;
+  if (minMaxEl) {
+    const minStr = Number.isFinite(weatherData.tempMin) ? `${Math.round(weatherData.tempMin)}°` : '--°';
+    const maxStr = Number.isFinite(weatherData.tempMax) ? `${Math.round(weatherData.tempMax)}°` : '--°';
+    minMaxEl.textContent = `${minStr} / ${maxStr}`;
+  }
+  if (humidityEl) humidityEl.textContent = `${Math.round(weatherData.humidity)}%`;
+  if (rainEl) {
+    const rainStr = Number.isFinite(weatherData.rainProb) ? `${Math.round(weatherData.rainProb)}%` : '--%';
+    rainEl.textContent = rainStr;
+  }
+  if (windEl) windEl.textContent = `${Math.round(weatherData.windSpeed)} km/h`;
+  if (iconBoxEl) iconBoxEl.innerHTML = info.svg;
+  if (locEl && weatherData.label) locEl.textContent = weatherData.label;
+
+  if (updatedEl) {
+    const hora = formatarHoraCurta(weatherData.updatedAt);
+    updatedEl.textContent = isFromCache ? `Último cache: ${hora}` : `Atualizado às ${hora}`;
+  }
+}
+
+async function fetchWeatherByCoords(lat, lon, label = 'Clima Local') {
+  const descEl = document.getElementById('weather-condition');
+  const updatedEl = document.getElementById('weather-updated');
 
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true&timezone=auto`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=1&timezone=auto`;
     const response = await fetch(url);
     if (!response.ok) throw new Error('Falha ao buscar clima');
 
     const data = await response.json();
-    const current = data.current_weather;
+    const current = data.current;
+    const daily = data.daily;
 
     if (current) {
-      const temp = Math.round(current.temperature);
-      const info = getWeatherInfoFromWMO(current.weathercode);
+      const weatherData = {
+        temp: current.temperature_2m,
+        feelsLike: current.apparent_temperature,
+        humidity: current.relative_humidity_2m,
+        windSpeed: current.wind_speed_10m,
+        weatherCode: current.weather_code,
+        tempMin: daily && Array.isArray(daily.temperature_2m_min) ? daily.temperature_2m_min[0] : NaN,
+        tempMax: daily && Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max[0] : NaN,
+        rainProb: daily && Array.isArray(daily.precipitation_probability_max) ? daily.precipitation_probability_max[0] : NaN,
+        label,
+        updatedAt: Date.now()
+      };
 
-      if (tempEl) tempEl.textContent = `${temp}°C`;
-      if (descEl) descEl.textContent = info.text;
-      if (iconBoxEl) iconBoxEl.innerHTML = info.svg;
-      if (locEl && label) locEl.textContent = label;
+      salvarCacheClima(weatherData);
+      renderWeatherCard(weatherData, false);
     }
   } catch (error) {
     console.warn('Erro ao consultar Open-Meteo:', error);
-    if (descEl) descEl.textContent = 'Clima indisponível no momento';
+    const cacheSalvo = lerCacheClima();
+    if (cacheSalvo) {
+      renderWeatherCard(cacheSalvo, true);
+    } else {
+      if (descEl) descEl.textContent = 'Clima indisponível no momento';
+      if (updatedEl) updatedEl.textContent = 'Sem conexão';
+    }
   }
 }
 
 function initWeather() {
+  const cacheInicial = lerCacheClima();
+  if (cacheInicial) {
+    renderWeatherCard(cacheInicial, true);
+  }
+
   fetchWeatherByCoords(
     DEFAULT_COORDS.latitude,
     DEFAULT_COORDS.longitude,
-    'VITÓRIA / CARIACICA - ES'
+    DEFAULT_COORDS.label
   );
 
-  if ('geolocation' in navigator) {
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const { latitude, longitude } = position.coords;
-        fetchWeatherByCoords(latitude, longitude, 'CLIMA LOCAL');
-      },
-      () => { },
-      { timeout: 6000, maximumAge: 600000 }
-    );
+  if (weatherIntervalId === null) {
+    weatherIntervalId = setInterval(() => {
+      fetchWeatherByCoords(
+        DEFAULT_COORDS.latitude,
+        DEFAULT_COORDS.longitude,
+        DEFAULT_COORDS.label
+      );
+    }, 900000);
   }
 }
 
 /* ==========================================================================
-   FRASE DO DIA (SEED HASH DETERMINÍSTICO POR DATA "YYYY-MM-DD")
+   FRASE DO DIA & NORMALIZAÇÃO DE DADOS
    ========================================================================== */
 function hashDateSeed(dateStr) {
   let hash = 2166136261;
@@ -269,7 +383,6 @@ function extrairTextoFrase(item) {
 function normalizarItemLink(item) {
   if (!item || typeof item !== 'object') return null;
 
-  // Busca flexível pelas chaves ignorando maiúsculas/minúsculas e variações de nomes de coluna
   const chaves = Object.keys(item);
   const obterValor = (possiveisNomes) => {
     for (const nomePossivel of possiveisNomes) {
@@ -311,7 +424,6 @@ function renderDailyQuote() {
   const todaySeed = getLocalYYYYMMDD(new Date());
   sementeDataAtual = todaySeed;
 
-  // Combina a data com o conteúdo atual de frases para refletir imediatamente qualquer edição na planilha
   const sementeCombinada = `${todaySeed}-${validQuotes.join('|')}`;
   const seedHash = hashDateSeed(sementeCombinada);
   const selectedIndex = seedHash % validQuotes.length;
@@ -324,7 +436,7 @@ function renderDailyQuote() {
 }
 
 /* ==========================================================================
-   2. CONEXÃO COM A PLANILHA (GOOGLE APPS SCRIPT)
+   CONEXÃO COM A PLANILHA (GOOGLE APPS SCRIPT)
    ========================================================================== */
 async function carregarDadosPlanilha() {
   try {
@@ -387,7 +499,7 @@ async function carregarDadosPlanilha() {
 }
 
 /* ==========================================================================
-   4 & 5. NAVEGAÇÃO NAS 4 ABAS E CARDS DE LINKS
+   NAVEGAÇÃO NAS ABAS E CARDS DE LINKS
    ========================================================================== */
 function getFaviconUrl(rawUrl) {
   try {
@@ -398,28 +510,12 @@ function getFaviconUrl(rawUrl) {
   }
 }
 
-function createCopyButton(url) {
+function createCopyButton(url, nome) {
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = 'copy-btn';
+  btn.className = 'btn-action btn-action-primary';
   btn.title = 'Copiar URL para a área de transferência';
-
-  const defaultHTML = `
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-    </svg>
-    <span>Copiar Link</span>
-  `;
-
-  const copiedHTML = `
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-      <polyline points="20 6 9 17 4 12"></polyline>
-    </svg>
-    <span>Copiado!</span>
-  `;
-
-  btn.innerHTML = defaultHTML;
+  btn.textContent = 'Copiar Link';
 
   btn.addEventListener('click', async (event) => {
     event.stopPropagation();
@@ -435,12 +531,15 @@ function createCopyButton(url) {
       document.body.removeChild(tempInput);
     }
 
-    btn.classList.add('copied');
-    btn.innerHTML = copiedHTML;
+    btn.classList.remove('btn-action-primary');
+    btn.classList.add('btn-action-success');
+    btn.textContent = 'Copiado!';
+    mostrarToast(`Link "${nome}" copiado para a área de transferência.`, 'success');
 
     setTimeout(() => {
-      btn.classList.remove('copied');
-      btn.innerHTML = defaultHTML;
+      btn.classList.remove('btn-action-success');
+      btn.classList.add('btn-action-primary');
+      btn.textContent = 'Copiar Link';
     }, 1800);
   });
 
@@ -454,13 +553,9 @@ function renderCategoryLinks(categoriaSelecionada) {
 
   if (!gridEl) return;
 
-  // Garante visibilidade explícita em grid para o contentor de cards
-  gridEl.style.display = 'grid';
-
-  if (titleEl) titleEl.textContent = categoriaSelecionada.toUpperCase();
+  if (titleEl) titleEl.textContent = categoriaSelecionada;
   gridEl.innerHTML = '';
 
-  // Padroniza cada item antes de filtrar e compara normalizar(item.Categoria) === normalizar(categoriaSelecionada)
   const linksPadronizados = (dados.links || [])
     .map(normalizarItemLink)
     .filter((item) => item !== null);
@@ -483,15 +578,13 @@ function renderCategoryLinks(categoriaSelecionada) {
     return;
   }
 
-  linksFiltrados.forEach((item, index) => {
+  linksFiltrados.forEach((item) => {
     const nome = (item.Nome || 'Link').toString().trim();
     const rawUrl = (item.URL || '#').toString().trim();
     const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
 
-    const theme = ACCENT_THEMES[index % ACCENT_THEMES.length];
-
     const card = document.createElement('article');
-    card.className = 'bento-card link-card';
+    card.className = 'link-card';
     card.setAttribute('role', 'link');
     card.setAttribute('tabindex', '0');
     card.setAttribute('aria-label', `Abrir ${nome} em nova aba`);
@@ -500,7 +593,7 @@ function renderCategoryLinks(categoriaSelecionada) {
     cardTop.className = 'link-card-top';
 
     const iconBox = document.createElement('div');
-    iconBox.className = `icon-box ${theme.iconClass}`;
+    iconBox.className = 'link-icon-box';
 
     const favicon = document.createElement('img');
     favicon.className = 'favicon-img';
@@ -510,7 +603,7 @@ function renderCategoryLinks(categoriaSelecionada) {
 
     favicon.addEventListener('error', () => {
       iconBox.innerHTML = `
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
           <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
         </svg>
@@ -518,26 +611,17 @@ function renderCategoryLinks(categoriaSelecionada) {
     });
 
     iconBox.appendChild(favicon);
-    const copyBtn = createCopyButton(url);
+    const copyBtn = createCopyButton(url, nome);
 
     cardTop.appendChild(iconBox);
     cardTop.appendChild(copyBtn);
-
-    const cardBody = document.createElement('div');
-    cardBody.className = 'card-body';
 
     const linkTitle = document.createElement('h2');
     linkTitle.className = 'link-name';
     linkTitle.textContent = nome;
 
-    cardBody.appendChild(linkTitle);
-
-    const neonLine = document.createElement('div');
-    neonLine.className = `neon-line ${theme.lineClass}`;
-
     card.appendChild(cardTop);
-    card.appendChild(cardBody);
-    card.appendChild(neonLine);
+    card.appendChild(linkTitle);
 
     card.addEventListener('click', () => {
       window.open(url, '_blank', 'noopener,noreferrer');
@@ -555,10 +639,9 @@ function renderCategoryLinks(categoriaSelecionada) {
 }
 
 function setupNavigation() {
-  const navButtons = document.querySelectorAll('.nav-btn');
+  const navButtons = document.querySelectorAll('[data-tab]');
   const homeSection = document.getElementById('home-section');
   const linksSection = document.getElementById('links-section');
-  const linksGrid = document.getElementById('links-grid');
 
   navButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -567,26 +650,21 @@ function setupNavigation() {
 
       abaAtiva = categoriaSelecionada;
 
-      navButtons.forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
+      navButtons.forEach((b) => {
+        if (b.getAttribute('data-tab') === categoriaSelecionada) {
+          b.classList.add('active');
+        } else {
+          b.classList.remove('active');
+        }
+      });
 
       if (categoriaSelecionada === 'inicio') {
-        // Oculta os cards de links e mostra os 3 cards iniciais
-        linksSection.classList.remove('active-view');
-        linksSection.style.display = 'none';
-
-        homeSection.style.display = 'block';
-        homeSection.classList.add('active-view');
+        linksSection.classList.remove('active');
+        homeSection.classList.add('active');
         carregarDadosPlanilha();
       } else {
-        // Oculta os 3 cards iniciais e mostra o contentor de links (grid)
-        homeSection.classList.remove('active-view');
-        homeSection.style.display = 'none';
-
-        linksSection.style.display = 'block';
-        linksSection.classList.add('active-view');
-        if (linksGrid) linksGrid.style.display = 'grid';
-
+        homeSection.classList.remove('active');
+        linksSection.classList.add('active');
         renderCategoryLinks(categoriaSelecionada);
         carregarDadosPlanilha();
       }
@@ -598,7 +676,7 @@ function setupNavigation() {
    INICIALIZAÇÃO
    ========================================================================== */
 document.addEventListener('DOMContentLoaded', () => {
-  // Chama carregarDadosPlanilha() imediatamente antes de renderizar os cards
+  initSidebar();
   carregarDadosPlanilha();
 
   updateClock();
@@ -608,7 +686,6 @@ document.addEventListener('DOMContentLoaded', () => {
   setupNavigation();
   renderDailyQuote();
 
-  // Atualização automática em tempo real (Polling a cada 60s + Visibilidade da aba)
   setInterval(carregarDadosPlanilha, 60000);
 
   document.addEventListener('visibilitychange', () => {
